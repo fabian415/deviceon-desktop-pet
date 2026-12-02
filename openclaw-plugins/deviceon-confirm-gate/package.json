@@ -1,0 +1,10 @@
+{
+  "name": "deviceon-confirm-gate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenClaw plugin: require human approval for DeviceOn confirm_action",
+  "type": "module",
+  "openclaw": {
+    "extensions": ["./index.ts"]
+  }
+}

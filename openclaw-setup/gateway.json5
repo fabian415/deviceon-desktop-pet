@@ -1,0 +1,8 @@
+// 寵物需要的 Gateway 設定：開啟 OpenAI 相容端點，只聽本機。
+// 用法：openclaw config patch --file openclaw-setup/gateway.json5
+{
+  gateway: {
+    bind: "loopback",
+    http: { endpoints: { chatCompletions: { enabled: true } } },
+  },
+}

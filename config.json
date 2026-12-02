@@ -1,0 +1,5 @@
+{
+  "reportIntervalSec": 1800,
+  "pollIntervalSec": 60,
+  "systemNotification": true
+}

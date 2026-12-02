@@ -1,0 +1,13 @@
+{
+  "id": "deviceon-confirm-gate",
+  "name": "DeviceOn confirm gate",
+  "description": "Require explicit human approval for every DeviceOn confirm_action call",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "name": "openclaw-desktop-pet",
+  "version": "0.1.0",
+  "description": "DeviceOn 設備監控桌面寵物：告警提醒、OpenClaw 對話處理，只在 confirm_action 時請使用者核准",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "node scripts/dev.js",
+    "dev": "node scripts/dev.js --dev",
+    "stop": "node scripts/dev.js --quit",
+    "pack": "electron-builder --linux --dir",
+    "dist": "electron-builder --linux",
+    "dist:win": "electron-builder --win"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "author": {
+    "name": "OpenClaw Desktop Pet"
+  },
+  "homepage": "https://localhost/openclaw-desktop-pet",
+  "build": {
+    "appId": "com.openclaw.desktop-pet",
+    "productName": "OpenClaw Desktop Pet",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "config.json",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "asar": true,
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "build/icon.png",
+      "executableName": "openclaw-desktop-pet",
+      "executableArgs": [
+        "--no-sandbox",
+        "--ozone-platform=x11"
+      ],
+      "maintainer": "OpenClaw Desktop Pet <noreply@localhost>",
+      "synopsis": "DeviceOn 設備監控桌面寵物",
+      "desktop": {
+        "entry": {
+          "Name": "OpenClaw 小幫手"
+        }
+      },
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libnotify4",
+        "libxtst6",
+        "libnss3"
+      ],
+      "artifactName": "${name}_${version}_${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "artifactName": "${name}-${version}-${arch}.${ext}",
+    "asarUnpack": [
+      "src/main/openclaw/approver-bridge.mjs",
+      "src/main/openclaw/trace.js",
+      "node_modules/@openclaw/**",
+      "node_modules/@noble/**",
+      "node_modules/ws/**",
+      "node_modules/ipaddr.js/**",
+      "node_modules/typebox/**"
+    ]
+  },
+  "desktopName": "openclaw-desktop-pet.desktop",
+  "dependencies": {
+    "@openclaw/gateway-client": "2026.11.13",
+    "@openclaw/gateway-protocol": "2026.11.13"
+  }
+}

@@ -1,0 +1,19 @@
+// pet-deviceon agent 的身分與工具權限：只給 DeviceOn 工具，不給 exec／檔案／網路。
+// 用法：openclaw config patch --file openclaw-setup/pet-deviceon.agent.json5
+{
+  agents: {
+    entries: {
+      "pet-deviceon": {
+        identity: { name: "小幫手", emoji: "🦞" },
+        tools: {
+          profile: "minimal",
+          alsoAllow: ["deviceon__*"],
+          deny: [
+            "gateway", "group:runtime", "group:fs", "group:web", "group:messaging",
+            "group:automation", "group:nodes", "group:agents", "group:ui",
+          ],
+        },
+      },
+    },
+  },
+}

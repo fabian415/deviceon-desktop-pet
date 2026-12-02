@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>OpenClaw Pet</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- 對話框 -->
+  <section id="chat" class="panel interactive hidden" aria-label="小幫手">
+    <header class="panel-head">
+      <span id="title" class="title">DeviceOn 小幫手</span>
+      <span id="modeTag" class="mode"></span>
+      <span class="head-spacer"></span>
+      <button id="historyBtn" class="icon-btn head-btn" type="button" title="歷史紀錄">🕘<span>歷史</span></button>
+      <button id="settingsBtn" class="icon-btn head-btn" type="button" title="設定">⚙<span>設定</span></button>
+      <button id="closeChat" class="icon-btn" type="button" title="關閉">×</button>
+    </header>
+    <div id="messages" class="messages"></div>
+    <div id="chips" class="chips"></div>
+    <form id="composer" class="composer">
+      <input id="input" type="text" autocomplete="off" placeholder="例如：幫我看一下 DESKTOP-MT3CC6E 最近是不是怪怪的" />
+      <button id="sendBtn" type="submit">送出</button>
+    </form>
+    <div id="historyView" class="view hidden"></div>
+    <div id="settingsView" class="view hidden"></div>
+  </section>
+
+  <!-- 通知泡泡 -->
+  <div id="bubble" class="bubble interactive hidden" role="status">
+    <span class="bubble-icon"></span>
+    <div class="bubble-main">
+      <div class="bubble-text"></div>
+      <div class="bubble-meta"><span class="bubble-time"></span><span class="bubble-action"></span></div>
+    </div>
+    <button class="bubble-close icon-btn" title="關閉">×</button>
+  </div>
+
+  <!-- 寵物：原創紅色小龍蝦坐在伺服器上 -->
+  <div id="pet" class="interactive mood-idle" title="點我打開小幫手｜右鍵選單｜拖曳移動">
+    <span id="badge" class="badge hidden">1</span>
+    <svg viewBox="0 0 200 192" width="160" height="154" aria-hidden="true">
+      <defs>
+        <radialGradient id="shell" cx="40%" cy="35%" r="70%">
+          <stop offset="0" stop-color="#ff6b4f" />
+          <stop offset="1" stop-color="#d9361f" />
+        </radialGradient>
+        <linearGradient id="box" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#6b7482" />
+          <stop offset="1" stop-color="#4a525e" />
+        </linearGradient>
+      </defs>
+
+      <!-- 伺服器 -->
+      <g id="server">
+        <rect x="36" y="140" width="128" height="46" rx="10" fill="url(#box)" />
+        <rect x="42" y="143" width="116" height="5" rx="2.5" fill="#7d8694" />
+        <rect x="52" y="158" width="48" height="4" rx="2" fill="#363c45" />
+        <rect x="52" y="166" width="48" height="4" rx="2" fill="#363c45" />
+        <rect x="52" y="174" width="48" height="4" rx="2" fill="#363c45" />
+        <rect x="112" y="163" width="10" height="7" rx="1.5" fill="#2a2f37" />
+        <rect x="126" y="163" width="10" height="7" rx="1.5" fill="#2a2f37" />
+        <circle id="led" cx="148" cy="166.5" r="5" />
+      </g>
+
+      <g id="crab">
+        <!-- 腳 -->
+        <g class="legs" stroke="#c9301b" stroke-width="5.5" stroke-linecap="round" fill="none">
+          <path d="M66 118 Q52 120 46 132" />
+          <path d="M64 126 Q52 132 50 142" />
+          <path d="M68 133 Q60 140 60 146" />
+          <path d="M134 118 Q148 120 154 132" />
+          <path d="M136 126 Q148 132 150 142" />
+          <path d="M132 133 Q140 140 140 146" />
+        </g>
+
+        <!-- 左鉗 -->
+        <g class="arm armL">
+          <path d="M70 108 Q50 104 44 84" stroke="#d9361f" stroke-width="9" stroke-linecap="round" fill="none" />
+          <ellipse cx="36" cy="64" rx="13" ry="20" transform="rotate(-18 36 64)" fill="url(#shell)" />
+          <ellipse cx="53" cy="58" rx="7.5" ry="14" transform="rotate(24 53 58)" fill="url(#shell)" />
+          <ellipse cx="31" cy="58" rx="4" ry="7" transform="rotate(-18 31 58)" fill="#fff" opacity=".28" />
+        </g>
+        <!-- 右鉗（鏡像） -->
+        <g transform="translate(200 0) scale(-1 1)">
+          <g class="arm armR">
+            <path d="M70 108 Q50 104 44 84" stroke="#d9361f" stroke-width="9" stroke-linecap="round" fill="none" />
+            <ellipse cx="36" cy="64" rx="13" ry="20" transform="rotate(-18 36 64)" fill="url(#shell)" />
+            <ellipse cx="53" cy="58" rx="7.5" ry="14" transform="rotate(24 53 58)" fill="url(#shell)" />
+            <ellipse cx="31" cy="58" rx="4" ry="7" transform="rotate(-18 31 58)" fill="#fff" opacity=".28" />
+          </g>
+        </g>
+
+        <!-- 觸鬚 -->
+        <g stroke="#c9301b" stroke-width="2.5" stroke-linecap="round" fill="none">
+          <path class="feeler feelerL" d="M86 54 Q76 30 58 26" />
+          <path class="feeler feelerR" d="M114 54 Q124 30 142 26" />
+        </g>
+
+        <!-- 眼柄 -->
+        <g stroke="#d9361f" stroke-width="6" stroke-linecap="round">
+          <line x1="89" y1="92" x2="85" y2="68" />
+          <line x1="111" y1="92" x2="115" y2="68" />
+        </g>
+
+        <!-- 身體 -->
+        <ellipse cx="100" cy="116" rx="44" ry="32" fill="url(#shell)" />
+        <ellipse cx="85" cy="101" rx="14" ry="6.5" fill="#fff" opacity=".25" />
+        <path d="M70 128 Q100 140 130 128" stroke="#b92a17" stroke-width="2" fill="none" opacity=".45" />
+
+        <!-- 眼睛 -->
+        <g class="eyes">
+          <circle cx="84" cy="61" r="11" fill="#fff" stroke="#7a1d12" stroke-width="2.5" />
+          <circle cx="116" cy="61" r="11" fill="#fff" stroke="#7a1d12" stroke-width="2.5" />
+          <circle class="pupil" cx="85" cy="62" r="5" fill="#1f1f1f" />
+          <circle class="pupil" cx="115" cy="62" r="5" fill="#1f1f1f" />
+          <circle cx="87" cy="59.5" r="1.7" fill="#fff" />
+          <circle cx="117" cy="59.5" r="1.7" fill="#fff" />
+        </g>
+
+        <!-- 臉 -->
+        <ellipse cx="78" cy="120" rx="7" ry="4" fill="#ff9d8c" opacity=".85" />
+        <ellipse cx="122" cy="120" rx="7" ry="4" fill="#ff9d8c" opacity=".85" />
+        <path class="mouth mouth-smile" d="M90 119 Q100 130 110 119" stroke="#7a1d12" stroke-width="3" fill="none" stroke-linecap="round" />
+        <ellipse class="mouth mouth-o" cx="100" cy="123" rx="5" ry="6" fill="#7a1d12" />
+        <path class="mouth mouth-sad" d="M90 127 Q100 118 110 127" stroke="#7a1d12" stroke-width="3" fill="none" stroke-linecap="round" />
+        <path class="mouth mouth-work" d="M92 123 L108 123" stroke="#7a1d12" stroke-width="3" stroke-linecap="round" />
+
+        <!-- 汗滴（處理中） -->
+        <path class="sweat" d="M138 70 Q134 78 138 82 Q142 78 138 70 Z" fill="#7dd3fc" />
+      </g>
+    </svg>
+  </div>
+
+  <script src="process.js"></script>
+  <script src="views.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

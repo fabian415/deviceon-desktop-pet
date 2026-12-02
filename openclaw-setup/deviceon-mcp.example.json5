@@ -1,0 +1,31 @@
+// DeviceOn MCP server 設定範本。複製到專案外（例如家目錄）再填值，不要把填好的檔案放進版控。
+//   Linux：  cp openclaw-setup/deviceon-mcp.example.json5 ~/deviceon-mcp.json5
+//   Windows：Copy-Item openclaw-setup\deviceon-mcp.example.json5 $env:USERPROFILE\deviceon-mcp.json5
+// 套用：openclaw config patch --file <填好的檔案>，套用後刪掉該檔案（帳密會存進 openclaw.json）。
+{
+  mcp: {
+    servers: {
+      deviceon: {
+        // 必須改成實際 venv 的絕對路徑（以下只是範例格式，不要照抄）：
+        // Linux：  "/home/<使用者>/deviceon-mcp-server/.venv/bin/python"（~ 不會展開）
+        // Windows："C:/work/deviceon-mcp-server/.venv/Scripts/python.exe"（用正斜線，免跳脫）
+        command: "/home/advantech/workspace/deviceon-mcp-server/.venv/bin/python",
+        args: ["-m", "deviceon_mcp"],
+        cwd: "/home/advantech/workspace/deviceon-mcp-server",
+        env: {
+          DEVICEON_BASE_URL: "https://deviceon.wise-paas.com/rmm",
+          DEVICEON_USERNAME: "root@advantech.com.tw",
+          DEVICEON_PASSWORD: "2022AdvP@ssw0rd",
+          // 建議用服務帳號的 DEVICEON_TOKEN；沒有的話改用 DEVICEON_USERNAME / DEVICEON_PASSWORD
+          DEVICEON_TOOLSETS: "common,diagnose,control,logs,remote,rules,ota",
+          DEVICEON_ALLOW_REMOTE_COMMAND: "true", // 有 remote toolset 時必填
+          DEVICEON_CONFIRM_TTL_SEC: "300",
+          // 自簽憑證才需要：DEVICEON_VERIFY_TLS: "false",
+          // 絕對不要設定 DEVICEON_AUTO_CONFIRM（會跳過核准關卡）
+        },
+        requestTimeoutMs: 660000, // capture_top_processes 最長 600 秒
+        connectionTimeoutMs: 15000,
+      },
+    },
+  },
+}
