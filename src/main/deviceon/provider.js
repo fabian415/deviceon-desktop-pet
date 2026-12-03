@@ -136,7 +136,10 @@ class DeviceOnProvider extends EventEmitter {
             this._clearByKey(key); // 基準時太舊的觸發不算
             continue;
           }
-          this._upsertIssue({ key, kind: 'threshold', device: d, title: `${sensorLabel(t.sensor)}告警`, message, at });
+          this._upsertIssue({
+            key, kind: 'threshold', device: d, title: `${sensorLabel(t.sensor)}告警`, message, at,
+            detail: { sensor: t.sensor, value: t.value, max: t.max, min: t.min },
+          });
         }
       } else if (ev.subtype === 'DEVICE_CONNECTED') {
         this._clearByKey(`off:${d.did}`);
@@ -149,24 +152,26 @@ class DeviceOnProvider extends EventEmitter {
           title: CATEGORY_TITLES[String(ev.category || '').toLowerCase().split(' ')[0]] || ev.subtype || '設備事件',
           message: `${d.name}：${String(ev.message || ev.subtype || '').slice(0, 120)}`,
           at,
+          detail: { subtype: ev.subtype, category: String(ev.category || '').toLowerCase().split(' ')[0] },
         });
       }
     }
   }
 
   /** 同一個 key 只有一個提醒；重複發生只更新訊息、時間與次數（id 不變，紅點不會一直加） */
-  _upsertIssue({ key, kind, device, title, message, at = Date.now() }) {
+  _upsertIssue({ key, kind, device, title, message, at = Date.now(), detail }) {
     const existing = [...this.issues.values()].find((i) => i.key === key);
     if (existing) {
       existing.message = message;
+      if (detail) existing.detail = detail;
       existing.lastAt = at;
       existing.count += 1;
       return;
     }
-    this._addIssue({ id: key, key, kind, device, title, message, createdAt: at });
+    this._addIssue({ id: key, key, kind, device, title, message, createdAt: at, detail });
   }
 
-  _addIssue({ id, key, kind, device, title, message, createdAt = Date.now() }) {
+  _addIssue({ id, key, kind, device, title, message, createdAt = Date.now(), detail = {} }) {
     this.issues.set(id, {
       id,
       key,
@@ -179,6 +184,7 @@ class DeviceOnProvider extends EventEmitter {
       lastAt: createdAt,
       count: 1,
       status: 'open',
+      detail, // 結構化欄位（感測器、數值、subtype…），給 issuePrompt 產生處理指令
     });
   }
 

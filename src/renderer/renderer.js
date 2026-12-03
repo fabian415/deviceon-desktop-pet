@@ -1,4 +1,4 @@
-/* global pet, ProcessView, PetViews */
+/* global pet, ProcessView, PetViews, PetMarkdown */
 (() => {
   const $ = (s) => document.querySelector(s);
   const chat = $('#chat');
@@ -16,6 +16,10 @@
   let bubbleTimer = null;
   let moodTimer = null;
   let busy = false;
+  let typingEl = null; // 目前的「處理中」
+  let defaultChips = [];
+  let topSuggestion = '';
+  const basePlaceholder = input.placeholder;
 
   const fmtTime = (ts) =>
     new Date(ts).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -199,12 +203,15 @@
     const el = document.createElement('div');
     el.className = `msg ${role}${extraClass ? ' ' + extraClass : ''}`;
     if (text != null) el.textContent = text;
-    messages.appendChild(el);
+    // 「處理中」要一直在最下方：處理期間進來的訊息（確認卡片、告警…）插在它上面
+    const anchor = typingEl?.isConnected ? typingEl : null;
+    messages.insertBefore(el, anchor);
     scrollToEnd();
     return el;
   }
   function addTyping() {
     const el = addMsg('bot', null, 'typing');
+    typingEl = el;
     // 一次處理可能要好幾分鐘（診斷最長 10 分鐘），顯示經過時間
     el.innerHTML = '處理中 <span></span><span></span><span></span> <small class="elapsed"></small>';
     const t0 = Date.now();
@@ -216,6 +223,7 @@
     const remove = el.remove.bind(el);
     el.remove = () => {
       clearInterval(timer);
+      if (typingEl === el) typingEl = null;
       remove();
     };
     return el;
@@ -226,6 +234,33 @@
     sendBtn.disabled = v;
     if (!v) input.focus();
   }
+
+  /* ---------------- 下一步建議（快捷按鈕 + Tab 帶入第一個） ---------------- */
+  function setSuggestions(list) {
+    const items = Array.isArray(list) && list.length ? list : defaultChips;
+    chips.replaceChildren();
+    items.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = i === 0 ? 'chip top' : 'chip';
+      b.textContent = c;
+      if (i === 0) b.title = '在輸入框按 Tab 可直接帶入';
+      b.addEventListener('click', () => submit(c));
+      chips.appendChild(b);
+    });
+    topSuggestion = items[0] || '';
+    input.placeholder = topSuggestion ? `按 Tab 輸入：${topSuggestion}` : basePlaceholder;
+  }
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.shiftKey || e.isComposing || !topSuggestion) return;
+    const v = input.value;
+    // 空白，或已打的字是建議的開頭，才帶入；否則保留 Tab 原本的行為
+    if (v.trim() && !topSuggestion.startsWith(v)) return;
+    if (v === topSuggestion) return;
+    e.preventDefault();
+    prefill(topSuggestion);
+  });
 
   $('#composer').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -247,10 +282,12 @@
       typing.remove();
       proc.finish(res.trace);
       renderResponse(res);
+      setSuggestions(res.suggestions);
     } catch (err) {
       typing.remove();
       proc.finish();
       addMsg('bot', `出錯了：${err.message || err}`);
+      setSuggestions();
     } finally {
       setBusy(false);
       if (petEl.className.includes('mood-working')) setMood(baseMood());
@@ -298,22 +335,49 @@
 
   function renderResponse(res) {
     if (res.type === 'agent') {
-      const el = addMsg('bot', res.text, `agent ${res.outcome}`);
+      const el = addMsg('bot', null, `agent ${res.outcome}`);
+      PetMarkdown.renderInto(el, res.text);
       if (res.elapsedMs > 15000) {
         const meta = document.createElement('div');
         meta.className = 'msg-meta';
         meta.textContent = `花了 ${Math.round(res.elapsedMs / 1000)} 秒`;
         el.appendChild(meta);
       }
+      if (res.pendingRequest) addConfirmNudge(el, res.pendingRequest);
       return;
     }
-    const el = addMsg('bot', res.text);
+    const el = PetMarkdown.renderInto(addMsg('bot', null), res.text);
     if (res.suggest) {
       const actions = document.createElement('div');
       actions.className = 'actions';
       const b = button(`帶入「${res.suggest}」`, 'ghost-green', () => prefill(res.suggest));
       actions.appendChild(b);
       el.appendChild(actions);
+    }
+  }
+
+  /**
+   * agent 準備好動作（request_*）卻沒呼叫 confirm_action → 沒有確認卡片。
+   * 給一顆按鈕請 agent 補呼叫；真正執行前仍會彈出卡片讓使用者按「允許」。
+   */
+  function addConfirmNudge(el, p) {
+    const box = document.createElement('div');
+    box.className = 'confirm-nudge';
+    const note = document.createElement('div');
+    note.className = 'confirm-nudge-note';
+    note.textContent = '動作已準備好，但還沒跳出確認視窗。';
+    const b = button('▶ 跳出確認視窗', 'go-green', () => {
+      if (busy) return;
+      b.disabled = true;
+      submit(p.prompt);
+    });
+    box.append(note, b);
+    el.appendChild(box);
+    const left = (p.expiresAt || 0) - Date.now();
+    if (left > 0) {
+      setTimeout(() => {
+        if (!b.disabled) note.textContent = '準備已過期；按下按鈕會重新準備，再跳出確認視窗。';
+      }, left);
     }
   }
 
@@ -454,7 +518,10 @@
     $('#modeTag').classList.toggle('warn', s.online === false);
     if (s.online === false) addMsg('sys', '⚠ 連不到 OpenClaw：需要你確認的動作現在無法送達寵物。', 'alert');
   });
-  pet.onChatReset(() => addMsg('sys', '— 已開始新對話 —'));
+  pet.onChatReset(() => {
+    addMsg('sys', '— 已開始新對話 —');
+    setSuggestions();
+  });
 
   pet.onNotify((n) => {
     switch (n.kind) {
@@ -515,14 +582,8 @@
 
   /* ---------------- 初始化 ---------------- */
   pet.info().then((info) => {
-    for (const c of info.chips) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'chip';
-      b.textContent = c;
-      b.addEventListener('click', () => submit(c));
-      chips.appendChild(b);
-    }
+    defaultChips = info.chips || [];
+    setSuggestions();
     addMsg(
       'bot',
       '嗨，我是小幫手 🦞\n我在幫你盯著 DeviceOn 的設備，有狀況會馬上通知你。\n查詢和診斷我會直接做；要動到設備時，會跳出確認卡片，你按「允許」才會執行。',

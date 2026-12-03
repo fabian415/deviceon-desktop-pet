@@ -6,7 +6,8 @@ const autostart = require('./autostart');
 const { DeviceOnProvider, fmtTime } = require('./deviceon/provider');
 const connection = require('./deviceon/connection');
 const { Monitor } = require('./monitor');
-const { Assistant } = require('./assistant');
+const { issuePrompt } = require('./issue-prompt');
+const { Assistant, DEFAULT_SUGGESTIONS } = require('./assistant');
 const { ApprovalWatcher } = require('./openclaw/gateway');
 
 const IS_LINUX = process.platform === 'linux';
@@ -220,7 +221,7 @@ function setupIpc() {
   ipcMain.on('pet:context-menu', () => buildMenu().popup({ window: win }));
 
   ipcMain.handle('app:info', () => ({
-    chips: ['目前連接幾台設備？', '哪台有問題？', '設備狀態怎麼樣？', '說明'],
+    chips: DEFAULT_SUGGESTIONS,
     approver: approverStatus,
   }));
   ipcMain.handle('chat:send', (_e, text) => handleDeviceOnChat(text));
@@ -323,7 +324,7 @@ app.whenReady().then(() => {
       text: issue.message,
       time: issue.createdAt,
       issue,
-      fill: `幫我處理 ${issue.deviceName}（did ${issue.deviceId}）`,
+      fill: issuePrompt(issue),
     });
     systemNotify(`⚠ ${issue.deviceName} ${issue.title}`, `${issue.message}（${fmtTime(issue.createdAt)}）`);
   });

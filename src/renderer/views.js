@@ -2,7 +2,7 @@
  * 對話框裡的「歷史紀錄」與「設定」頁。開啟時蓋住對話內容，按「← 回到對話」或 Esc 回來。
  * 歷史內容含設備端資料（不可信），一律用 textContent。
  */
-/* global pet, ProcessView */
+/* global pet, ProcessView, PetMarkdown */
 // eslint-disable-next-line no-unused-vars
 const PetViews = (() => {
   const $ = (s) => document.querySelector(s);
@@ -147,7 +147,7 @@ const PetViews = (() => {
       body.appendChild(el('div', 'hist-k', '你的要求'));
       body.appendChild(el('div', 'hist-v', e.input || '—'));
       body.appendChild(el('div', 'hist-k', '小幫手的回覆'));
-      body.appendChild(el('div', 'hist-v reply', e.text || '—'));
+      body.appendChild(e.text ? PetMarkdown.renderInto(el('div', 'hist-v reply'), e.text) : el('div', 'hist-v reply', '—'));
       if (Array.isArray(e.trace) && e.trace.length) {
         const pv = ProcessView.create();
         e.trace.forEach((r) => pv.add(r));
