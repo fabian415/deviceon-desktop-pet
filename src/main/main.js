@@ -24,6 +24,9 @@ let assistant; // 對話：交給 OpenClaw pet-deviceon
 let approvals; // 寵物當 OpenClaw 的核准端
 let approverStatus = { online: null };
 let dragOrigin = null;
+let fullH = 0; // 對話框打開時的視窗高度
+let chatOpen = false;
+let anchorBottom = null; // 打開對話框前寵物（視窗底）的位置；空間不夠被往下推時，關閉後回到這裡
 let history; // 任務歷史紀錄（userData/history.jsonl）
 
 // setShape（點擊區域）在 X11 / XWayland 下才確定有效。開發時由 scripts/dev.js 帶參數，打包後在這裡補上
@@ -59,14 +62,15 @@ function systemNotify(title, body) {
 
 function createWindow() {
   const { workArea } = screen.getPrimaryDisplay();
-  // 預留上方 40px 給拖曳寵物往上移的空間
+  // 對話框關閉時視窗只有寵物那一塊（PET_AREA_H 高），才能拖到螢幕上方：
+  // 視窗管理員不讓視窗頂端超過工作列，整個對話框高度的視窗會讓寵物幾乎無法往上移。
   const winW = Math.min(config.ui.chatWidth + SIDE_PAD, workArea.width - 24);
-  const winH = Math.min(config.ui.chatHeight + PET_AREA_H, workArea.height - 40);
+  fullH = Math.min(config.ui.chatHeight + PET_AREA_H, workArea.height);
   win = new BrowserWindow({
     width: winW,
-    height: winH,
+    height: PET_AREA_H,
     x: workArea.x + workArea.width - winW - 12,
-    y: workArea.y + workArea.height - winH,
+    y: workArea.y + workArea.height - PET_AREA_H,
     transparent: true,
     frame: false,
     resizable: false,
@@ -88,6 +92,26 @@ function createWindow() {
   if (!IS_LINUX) win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   if (process.argv.includes('--dev')) win.webContents.openDevTools({ mode: 'detach' });
+}
+
+/**
+ * 對話框開／關時調整視窗高度，寵物（視窗底）盡量留在原地。
+ * 上方空間不夠放對話框時把視窗往下推，關閉後回到原本的位置。
+ */
+function setChatOpen(open) {
+  if (!win || win.isDestroyed() || open === chatOpen) return;
+  chatOpen = open;
+  const b = win.getBounds();
+  const { workArea } = screen.getDisplayMatching(b);
+  let bottom = b.y + b.height;
+  if (open) anchorBottom = bottom;
+  else if (anchorBottom != null) bottom = anchorBottom;
+  const height = open ? Math.min(fullH, workArea.height) : PET_AREA_H;
+  const y = Math.max(workArea.y, Math.min(bottom - height, workArea.y + workArea.height - height));
+  win.setResizable(true); // Linux 上不可調整大小的視窗 setBounds 可能改不了尺寸
+  win.setBounds({ x: b.x, y, width: b.width, height });
+  win.setResizable(false);
+  if (!open) anchorBottom = null;
 }
 
 /** 產生 32x32 紅色圓點當托盤圖示（免外部圖檔） */
@@ -214,10 +238,12 @@ function setupIpc() {
   ipcMain.on('win:drag', (_e, { dx, dy }) => {
     if (!dragOrigin) return;
     win.setPosition(Math.round(dragOrigin.x + dx), Math.round(dragOrigin.y + dy));
+    anchorBottom = null; // 使用者自己移過，關閉對話框時就停在現在的位置
   });
   ipcMain.on('win:drag-end', () => {
     dragOrigin = null;
   });
+  ipcMain.handle('win:chat-open', (_e, open) => setChatOpen(!!open));
   ipcMain.on('pet:context-menu', () => buildMenu().popup({ window: win }));
 
   ipcMain.handle('app:info', () => ({

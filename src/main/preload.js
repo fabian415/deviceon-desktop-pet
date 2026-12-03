@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('pet', {
   dragStart: () => ipcRenderer.send('win:drag-start'),
   drag: (dx, dy) => ipcRenderer.send('win:drag', { dx, dy }),
   dragEnd: () => ipcRenderer.send('win:drag-end'),
+  setChatOpen: (open) => ipcRenderer.invoke('win:chat-open', open),
   contextMenu: () => ipcRenderer.send('pet:context-menu'),
   // 對話
   info: () => ipcRenderer.invoke('app:info'),

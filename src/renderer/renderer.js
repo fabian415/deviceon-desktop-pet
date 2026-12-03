@@ -171,15 +171,27 @@
   });
 
   /* ---------------- 對話框 ---------------- */
+  /** 先請 main 把視窗長高，再顯示對話框（關閉時視窗縮回只剩寵物，才能拖到螢幕上方） */
+  let chatWanted = false; // 最後一次要求的狀態（開到一半又關掉時以這個為準）
+  function showChat() {
+    chatWanted = true;
+    if (!chat.classList.contains('hidden')) return Promise.resolve();
+    return pet.setChatOpen(true).catch(() => {}).then(() => {
+      if (chatWanted) chat.classList.remove('hidden');
+    });
+  }
   function openChat(fill) {
-    chat.classList.remove('hidden');
     PetViews.close(); // 從泡泡、通知、核准進來時回到對話
-    if (fill) prefill(fill);
-    input.focus();
-    scrollToEnd();
+    showChat().then(() => {
+      if (fill) prefill(fill);
+      input.focus();
+      scrollToEnd();
+    });
   }
   function closeChat() {
+    chatWanted = false;
     chat.classList.add('hidden');
+    pet.setChatOpen(false);
   }
   /** 自動填入指令，等使用者自己按「送出」 */
   function prefill(text) {
@@ -572,7 +584,7 @@
   pet.onOpenChat(() => openChat());
   PetViews.init({ fill: (text) => prefill(text) });
   pet.onOpenView((name) => {
-    chat.classList.remove('hidden');
+    showChat();
     PetViews.open(name);
   });
   pet.onOpenLatest(() => {
