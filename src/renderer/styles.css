@@ -141,6 +141,7 @@ html, body {
   padding: 8px 12px;
   overflow-x: auto;
   border-top: 1px solid var(--line);
+  position: relative;
 }
 .chips::-webkit-scrollbar { height: 4px; }
 .chips::-webkit-scrollbar-thumb { background: #d4dad7; border-radius: 2px; }
@@ -228,6 +229,17 @@ html, body {
 .bubble.fail { --bubble-border: var(--fail); border-color: var(--fail); background: var(--fail-soft); cursor: pointer; }
 .bubble.fail .bubble-action { color: #b42318; font-weight: 600; }
 .bubble.report { --bubble-border: #9fb8ab; border-color: #9fb8ab; }
+
+/* 下一步建議：點我帶入，▲▼／↑↓ 切換 */
+.bubble.suggest { --bubble-border: var(--green); border-color: var(--green); background: var(--green-soft); cursor: pointer; }
+.bubble.suggest:hover { filter: brightness(.98); }
+.bubble.suggest .bubble-text { font-weight: 600; color: var(--green-dark); word-break: break-word; }
+.bubble.suggest .bubble-action { color: var(--green); font-weight: 600; margin-left: auto; }
+.bubble-meta { align-items: center; }
+.bubble-nav { display: inline-flex; align-items: center; gap: 2px; color: var(--green); }
+.bubble-nav .icon-btn { font-size: 10px; padding: 2px 5px; color: var(--green); border: 1px solid #b8d3c5; background: #fff; }
+.bubble-nav .icon-btn:hover { background: var(--green); color: #fff; }
+.bubble-count { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
 
 /* ---------- 寵物 ---------- */
 #pet {

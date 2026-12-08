@@ -18,7 +18,8 @@
   let busy = false;
   let typingEl = null; // 目前的「處理中」
   let defaultChips = [];
-  let topSuggestion = '';
+  let suggestions = []; // 目前的下一步建議（chips）
+  let selIdx = 0; // 目前選中的建議（↑↓ 切換，Tab／點泡泡帶入）
   const basePlaceholder = input.placeholder;
 
   const fmtTime = (ts) =>
@@ -91,8 +92,8 @@
 
   function onPetClick() {
     if (!chat.classList.contains('hidden')) return closeChat();
-    const latest = latestAlert();
-    openChat(latest ? latest.fill : undefined);
+    // 點寵物只打開對話框；要帶入處理指令請點提示泡泡或系統通知
+    openChat();
   }
 
   /* ---------------- 表情 ---------------- */
@@ -117,8 +118,9 @@
   }
 
   /* ---------------- 通知泡泡 ---------------- */
-  const ICONS = { alert: '⚠️', confirm: '🖐️', success: '✅', fail: '❌', report: '📊' };
-  const AUTO_HIDE = { report: 10000, success: 8000, fail: 20000 };
+  const ICONS = { alert: '⚠️', confirm: '🖐️', success: '✅', fail: '❌', report: '📊', suggest: '💡' };
+  const AUTO_HIDE = { report: 10000, success: 8000, fail: 20000, suggest: 60000 };
+  const bubbleNav = bubble.querySelector('.bubble-nav');
 
   function showBubble(n) {
     clearTimeout(bubbleTimer);
@@ -131,7 +133,10 @@
     if (n.kind === 'alert') action = '點我處理 →';
     else if (n.kind === 'confirm') action = '點我確認 →';
     else if (n.kind === 'fail' && n.retry) action = '點我再處理一次 →';
+    else if (n.kind === 'suggest') action = '點我帶入 →';
     bubble.querySelector('.bubble-action').textContent = action;
+    bubbleNav.classList.toggle('hidden', n.kind !== 'suggest' || suggestions.length < 2);
+    if (n.kind === 'suggest') bubble.querySelector('.bubble-count').textContent = `${selIdx + 1}/${suggestions.length}`;
     if (AUTO_HIDE[n.kind]) bubbleTimer = setTimeout(hideBubble, AUTO_HIDE[n.kind]);
   }
   function hideBubble() {
@@ -143,6 +148,8 @@
     if (next) setTimeout(() => !currentBubble && showBubble(next), 400);
   }
   bubble.addEventListener('click', (e) => {
+    if (e.target.closest('.bubble-prev')) return moveSelection(-1, { fill: false });
+    if (e.target.closest('.bubble-next')) return moveSelection(1, { fill: false });
     if (e.target.closest('.bubble-close')) {
       e.stopPropagation();
       clearTimeout(bubbleTimer);
@@ -165,6 +172,8 @@
       openChat(n.retry);
       bubble.classList.add('hidden');
       currentBubble = null;
+    } else if (n.kind === 'suggest') {
+      applySuggestion();
     } else {
       openChat();
     }
@@ -206,6 +215,17 @@
   $('#closeChat').addEventListener('click', closeChat);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !PetViews.close()) closeChat();
+    // 對話框沒開、外層有建議泡泡：↑↓ 切換建議，Enter 帶入
+    if (currentBubble?.kind !== 'suggest' || e.isComposing) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && !bubble.contains(a)) return; // 焦點在輸入框、按鈕等，交給它們自己
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      moveSelection(e.key === 'ArrowUp' ? -1 : 1, { fill: false });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      applySuggestion();
+    }
   });
 
   function scrollToEnd() {
@@ -247,31 +267,89 @@
     if (!v) input.focus();
   }
 
-  /* ---------------- 下一步建議（快捷按鈕 + Tab 帶入第一個） ---------------- */
-  function setSuggestions(list) {
-    const items = Array.isArray(list) && list.length ? list : defaultChips;
+  /* ---------------- 下一步建議（快捷按鈕 + 外層提示泡泡；↑↓ 切換、Tab／點泡泡帶入） ---------------- */
+  /** announce = true：這是 agent 剛給的建議，同時在寵物旁邊跳出提示泡泡 */
+  function setSuggestions(list, { announce = false } = {}) {
+    const fresh = Array.isArray(list) && list.length > 0;
+    suggestions = fresh ? list : defaultChips;
+    selIdx = 0;
     chips.replaceChildren();
-    items.forEach((c, i) => {
+    suggestions.forEach((c) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = i === 0 ? 'chip top' : 'chip';
+      b.className = 'chip';
       b.textContent = c;
-      if (i === 0) b.title = '在輸入框按 Tab 可直接帶入';
       b.addEventListener('click', () => submit(c));
       chips.appendChild(b);
     });
-    topSuggestion = items[0] || '';
-    input.placeholder = topSuggestion ? `按 Tab 輸入：${topSuggestion}` : basePlaceholder;
+    renderSelection();
+    if (announce && fresh) showSuggestBubble();
+    else if (currentBubble?.kind === 'suggest') dismissSuggestBubble();
+  }
+
+  /** 標示目前選中的建議：chip 外框、輸入框提示、外層泡泡 */
+  function renderSelection() {
+    const sel = suggestions[selIdx] || '';
+    [...chips.children].forEach((b, i) => {
+      const on = i === selIdx;
+      b.classList.toggle('top', on);
+      b.title = on ? '在輸入框按 Tab 帶入，↑↓ 切換' : '';
+      if (on && (b.offsetLeft < chips.scrollLeft || b.offsetLeft + b.offsetWidth > chips.scrollLeft + chips.clientWidth)) {
+        chips.scrollLeft = b.offsetLeft - 8;
+      }
+    });
+    const hint = suggestions.length > 1 ? '（↑↓ 切換）' : '';
+    input.placeholder = sel ? `按 Tab 輸入：${sel}${hint}` : basePlaceholder;
+    if (currentBubble?.kind === 'suggest') showSuggestBubble();
+  }
+
+  function moveSelection(step, { fill }) {
+    if (!suggestions.length) return;
+    selIdx = (selIdx + step + suggestions.length) % suggestions.length;
+    renderSelection();
+    if (fill) prefill(suggestions[selIdx]);
+  }
+
+  function showSuggestBubble() {
+    const sel = suggestions[selIdx];
+    if (!sel) return;
+    // 不蓋掉待處理的告警、確認或失敗
+    if (currentBubble && !['suggest', 'report', 'success'].includes(currentBubble.kind)) return;
+    // 切換選項時會重新計時，使用者正在挑的時候不會消失
+    showBubble({ kind: 'suggest', text: `下一步：${sel}`, time: (currentBubble?.kind === 'suggest' && currentBubble.time) || Date.now() });
+  }
+
+  function dismissSuggestBubble() {
+    if (currentBubble?.kind !== 'suggest') return;
+    hideBubble();
+  }
+
+  /** 帶入目前選中的建議（打開對話框，填進輸入框，等使用者按送出） */
+  function applySuggestion() {
+    const sel = suggestions[selIdx];
+    dismissSuggestBubble();
+    if (sel) openChat(sel);
   }
 
   input.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || e.shiftKey || e.isComposing || !topSuggestion) return;
+    if (e.isComposing || !suggestions.length) return;
     const v = input.value;
+    const sel = suggestions[selIdx];
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey) {
+      // 空白，或內容就是某個建議（剛帶入的）才切換；自己打的字不動
+      if (v.trim() && !suggestions.includes(v)) return;
+      e.preventDefault();
+      // 空白時第一次按 ↓／↑ 先帶入目前選中的那個
+      if (!v.trim()) prefill(sel);
+      else moveSelection(e.key === 'ArrowUp' ? -1 : 1, { fill: true });
+      return;
+    }
+    if (e.key !== 'Tab' || e.shiftKey || !sel) return;
     // 空白，或已打的字是建議的開頭，才帶入；否則保留 Tab 原本的行為
-    if (v.trim() && !topSuggestion.startsWith(v)) return;
-    if (v === topSuggestion) return;
+    if (v.trim() && !sel.startsWith(v)) return;
+    if (v === sel) return;
     e.preventDefault();
-    prefill(topSuggestion);
+    prefill(sel);
   });
 
   $('#composer').addEventListener('submit', (e) => {
@@ -284,6 +362,7 @@
     if (!text || busy) return;
     input.value = '';
     input.classList.remove('prefilled');
+    dismissSuggestBubble();
     addMsg('user', text);
     setBusy(true);
     setMood('working');
@@ -294,7 +373,7 @@
       typing.remove();
       proc.finish(res.trace);
       renderResponse(res);
-      setSuggestions(res.suggestions);
+      setSuggestions(res.suggestions, { announce: true });
     } catch (err) {
       typing.remove();
       proc.finish();
