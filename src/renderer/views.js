@@ -21,25 +21,27 @@ const PetViews = (() => {
 
   let current = null;
   let onFill = () => {};
+  let onRemediate = () => {};
+  const VIEWS = ['skills', 'history', 'settings'];
   const chatParts = () => [$('#messages'), $('#chips'), $('#composer')];
 
   function show(name) {
     current = name;
     chatParts().forEach((p) => p.classList.add('hidden'));
-    $('#historyView').classList.toggle('hidden', name !== 'history');
-    $('#settingsView').classList.toggle('hidden', name !== 'settings');
-    $('#historyBtn').classList.toggle('active', name === 'history');
-    $('#settingsBtn').classList.toggle('active', name === 'settings');
+    for (const v of VIEWS) {
+      $(`#${v}View`).classList.toggle('hidden', name !== v);
+      $(`#${v}Btn`).classList.toggle('active', name === v);
+    }
   }
 
   function close() {
     if (!current) return false;
     current = null;
     chatParts().forEach((p) => p.classList.remove('hidden'));
-    $('#historyView').classList.add('hidden');
-    $('#settingsView').classList.add('hidden');
-    $('#historyBtn').classList.remove('active');
-    $('#settingsBtn').classList.remove('active');
+    for (const v of VIEWS) {
+      $(`#${v}View`).classList.add('hidden');
+      $(`#${v}Btn`).classList.remove('active');
+    }
     return true;
   }
 
@@ -51,6 +53,134 @@ const PetViews = (() => {
     extra.forEach((x) => right.appendChild(x));
     h.appendChild(right);
     return h;
+  }
+
+  /* ---------------- 技能 ---------------- */
+  const SEV_ZH = { CRITICAL: '嚴重', HIGH: '高', MEDIUM: '中', LOW: '低' };
+  const fmtAt = (ts) => (ts ? fmtWhen(ts) : '—');
+  let skillsRefresh = null; // 技能頁開著時，巡檢狀態改變就重畫
+
+  async function openSkills() {
+    show('skills');
+    const view = $('#skillsView');
+    const reload = btn('重新整理', 'ghost', () => load());
+    const list = el('div', 'view-body skill-list');
+    view.replaceChildren(head('技能', [reload]), list);
+
+    async function load() {
+      list.replaceChildren(el('div', 'view-empty', '讀取中…'));
+      const r = await pet.listSkills();
+      if (current !== 'skills') return;
+      render(r);
+    }
+
+    function render(r) {
+      const intro = el('div', 'set-note', `${r.agent} 可以使用的 OpenClaw 技能。標示「🕐 定時偵測」的技能啟用後，小幫手會定時直接檢查 DeviceOn，發現問題就通知你；修補時再交給 agent 依技能的流程處理，動到設備前一樣會跳出確認卡片。`);
+      const parts = [intro];
+      if (r.error) parts.push(el('div', 'set-warn', `讀不到 OpenClaw 技能列表：${r.error}`));
+      const main = r.skills.filter((s) => s.monitor || s.workspace);
+      const builtin = r.skills.filter((s) => !main.includes(s) && s.eligible);
+      const others = r.skills.filter((s) => !main.includes(s) && !s.eligible);
+      parts.push(...main.map(skillCard));
+      const fold = (title, list) => {
+        if (!list.length) return;
+        const d = el('details', 'skill-others');
+        d.appendChild(el('summary', null, title));
+        list.forEach((s) => d.appendChild(el('div', 'skill-mini', `${s.emoji || '•'} ${s.name}：${s.description}`)));
+        parts.push(d);
+      };
+      fold(`OpenClaw 內建技能 ${builtin.length} 個（pet-deviceon 只開放 DeviceOn 工具，多數用不到）`, builtin);
+      fold(`其他 ${others.length} 個技能（缺少需要的程式或設定，目前不能用）`, others);
+      list.replaceChildren(...parts);
+    }
+
+    function skillCard(s) {
+      const card = el('div', `skill${s.monitor ? ' monitorable' : ''}`);
+      const top = el('div', 'skill-top');
+      top.appendChild(el('span', 'skill-name', `${s.emoji || (s.monitor ? '🛡' : '🧩')} ${s.name}`));
+      if (s.monitor) top.appendChild(el('span', 'skill-tag on', '🕐 定時偵測'));
+      top.appendChild(el('span', 'skill-tag', s.workspace ? 'pet-deviceon 專用' : s.source || ''));
+      card.appendChild(top);
+      if (s.description) card.appendChild(el('div', 'skill-desc', s.description));
+      if (s.missing) {
+        card.appendChild(el('div', 'set-warn', 'OpenClaw 裡還沒有這個技能：執行 bash openclaw-setup/install-skills.sh（Windows：install-skills.ps1）安裝後按「重新整理」。'));
+      } else if (s.monitor && !s.modelVisible) {
+        card.appendChild(el('div', 'set-warn', 'agent 目前讀不到這個技能（修補時不會照技能流程走）：pet-deviceon 的 tools.alsoAllow 需要加上 skills_read，見 openclaw-setup/pet-deviceon.agent.json5。'));
+      }
+      if (s.monitor) card.appendChild(monitorBox(s));
+      return card;
+    }
+
+    function monitorBox(s) {
+      const box = el('div', 'skill-monitor');
+      const draw = (m) => {
+        const toggle = el('input');
+        toggle.type = 'checkbox';
+        toggle.checked = m.enabled;
+        const msg = el('span', 'set-err');
+        toggle.addEventListener('change', async () => {
+          toggle.disabled = true;
+          const r = await pet.toggleSkill(s.name, toggle.checked);
+          toggle.disabled = false;
+          if (!r.ok) {
+            toggle.checked = !toggle.checked;
+            msg.textContent = r.error;
+          }
+        });
+        const sw = el('label', 'skill-switch');
+        sw.append(toggle, el('span', null, `${m.label}：${m.enabled ? '已啟用' : '未啟用'}`), msg);
+        const run = btn(m.running ? '掃描中…' : '立即掃描', 'ghost-green', async () => {
+          run.disabled = true;
+          run.textContent = '掃描中…';
+          await pet.runSkill(s.name);
+        });
+        run.disabled = m.running;
+
+        const status = el('div', 'skill-status');
+        const last = m.last;
+        const lines = [m.description];
+        if (m.running) lines.push('⏳ 掃描中（第一次掃描要向 NVD 查資料，可能要幾分鐘）…');
+        if (m.enabled && m.nextRunAt && !m.running) lines.push(`下次掃描：${fmtAt(m.nextRunAt)}`);
+        if (last && !last.ok) lines.push(`❌ ${fmtAt(last.at)} 掃描失敗：${last.error}`);
+        else if (last?.summary) {
+          const x = last.summary;
+          lines.push(
+            `${x.vulnerableApps ? '⚠' : '✅'} ${fmtAt(last.at)} 掃描完成（${fmtSec(last.elapsedMs)}）：檢查 ${x.appsChecked} 個 app、${x.devicesScanned} 台設備，` +
+              (x.vulnerableApps ? `${x.vulnerableApps} 個 app 有重大漏洞，影響 ${x.affectedDevices} 台設備。` : '沒有發現重大漏洞。'),
+          );
+          if (last.unmapped?.length) lines.push(`ℹ 沒有檢查（不在 CVE 對照表）：${last.unmapped.join('、')}`);
+          (last.errors || []).forEach((e) => lines.push(`⚠ ${e}`));
+        }
+        status.textContent = lines.join('\n');
+
+        const row = el('div', 'skill-monitor-row');
+        row.append(sw, run);
+        const parts = [row, status];
+        if (last?.ok && last.findings?.length) parts.push(findingTable(last.findings));
+        box.replaceChildren(...parts);
+      };
+      draw(s.monitor);
+      skillsRefresh = (name, m) => name === s.name && current === 'skills' && box.isConnected && draw(m);
+      return box;
+    }
+
+    function findingTable(findings) {
+      const t = el('div', 'skill-findings');
+      for (const f of findings) {
+        const row = el('div', 'skill-finding');
+        const top = f.cves[0];
+        row.appendChild(el('span', `cve-sev sev-${String(f.maxSeverity || '').toLowerCase()}`, SEV_ZH[f.maxSeverity] || '?'));
+        const main = el('div', 'skill-finding-main');
+        main.appendChild(el('div', 'skill-finding-title', `${f.title} ${f.vulnerableVersions.join('、')}`));
+        main.appendChild(el('div', 'skill-finding-sub', `${top ? `${top.cve}（CVSS ${top.cvss ?? '?'}${top.inKev ? '，已被實際攻擊利用' : ''}）` : ''}${f.cveCount > 1 ? ` 等 ${f.cveCount} 個` : ''}・${f.affectedDevices} 台設備・至少升到 ${f.upgradeTo || '—'}`));
+        row.appendChild(main);
+        row.appendChild(btn('開始修補', 'primary', () => onRemediate(f)));
+        t.appendChild(row);
+      }
+      return t;
+    }
+
+    await load();
   }
 
   /* ---------------- 歷史紀錄 ---------------- */
@@ -176,6 +306,7 @@ const PetViews = (() => {
     { title: '一般', match: (k) => !k.includes('.') },
     { title: '對話框大小', match: (k) => k.startsWith('ui.') },
     { title: 'OpenClaw／監控', match: (k) => k.startsWith('openclaw.') || k.startsWith('deviceon.') },
+    { title: '技能巡檢', match: (k) => k.startsWith('skills.') },
   ];
 
   /** 兩段式按鈕：第一次按變成「再按一次確認」，4 秒內再按才執行 */
@@ -429,12 +560,18 @@ const PetViews = (() => {
   }
 
   return {
-    init({ fill }) {
+    init({ fill, remediate }) {
       onFill = fill;
+      onRemediate = (f) => {
+        close();
+        remediate(f);
+      };
+      pet.onSkillChanged(({ name, monitor }) => skillsRefresh?.(name, monitor));
+      $('#skillsBtn').addEventListener('click', () => (current === 'skills' ? close() : openSkills()));
       $('#historyBtn').addEventListener('click', () => (current === 'history' ? close() : openHistory()));
       $('#settingsBtn').addEventListener('click', () => (current === 'settings' ? close() : openSettings()));
     },
-    open: (name) => (name === 'settings' ? openSettings() : openHistory()),
+    open: (name) => (name === 'settings' ? openSettings() : name === 'skills' ? openSkills() : openHistory()),
     close,
     get current() {
       return current;

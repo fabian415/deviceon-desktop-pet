@@ -18,9 +18,19 @@ contextBridge.exposeInMainWorld('pet', {
   contextMenu: () => ipcRenderer.send('pet:context-menu'),
   // 對話
   info: () => ipcRenderer.invoke('app:info'),
-  send: (text) => ipcRenderer.invoke('chat:send', text),
+  send: (text, opts) => ipcRenderer.invoke('chat:send', text, opts),
   // 核准：decision = 'allow-once' | 'deny'
   resolveApproval: (id, decision) => ipcRenderer.invoke('approval:resolve', { id, decision }),
+  // 技能：列表、啟用／停用定時巡檢、立即執行
+  listSkills: () => ipcRenderer.invoke('skills:list'),
+  toggleSkill: (name, on) => ipcRenderer.invoke('skills:toggle', { name, on }),
+  runSkill: (name) => ipcRenderer.invoke('skills:run', name),
+  onSkillChanged: on('skills:changed'),
+  rescanSkill: (name) => ipcRenderer.invoke('skills:rescan', name),
+  onSkillScanned: on('skills:scanned'),
+  watchOta: (w) => ipcRenderer.invoke('ota:watch', w),
+  unwatchOta: (key) => ipcRenderer.invoke('ota:unwatch', key),
+  onOtaProgress: on('ota:progress'),
   // 歷史紀錄、設定
   listHistory: () => ipcRenderer.invoke('history:list'),
   clearHistory: () => ipcRenderer.invoke('history:clear'),

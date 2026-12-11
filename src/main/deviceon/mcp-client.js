@@ -3,6 +3,7 @@
  *
  * 寵物的監控不經過 LLM：自己啟動一個 deviceon-mcp 子程序，只開 common,logs 兩個 toolset。
  * 這兩個 toolset 沒有 confirm_action，就算被誤用也改不了設備；啟動時還會再檢查一次。
+ * CVE 巡檢（skills.js）另外開一個只有 security toolset 的子程序，同樣唯讀。
  *
  * 連線設定沿用 ~/.openclaw/openclaw.json 的 mcp.servers.deviceon（同一台、同一個使用者），
  * 避免在寵物這邊再存一份 DeviceOn 帳密。
@@ -29,11 +30,21 @@ function loadServerConfig(serverName = 'deviceon') {
 
 class McpClient extends EventEmitter {
   /** envOverride：蓋掉 openclaw.json 裡的 env（設定頁「測試連線」用，值為 null 表示移除該變數） */
-  /** readOnly=false：照 openclaw.json 原樣啟動（/mcp 列出 agent 實際看到的工具用；call() 仍受 ALLOWED_TOOLS 限制） */
-  constructor({ serverName = 'deviceon', callTimeoutMs = 120_000, envOverride = null, readOnly = true } = {}) {
+  /** readOnly=false：照 openclaw.json 原樣啟動（/mcp 列出 agent 實際看到的工具用；call() 仍受 allowedTools 限制） */
+  /** toolsets／allowedTools：唯讀模式下要開的 toolset 與 call() 允許的工具（預設是監控用的 common,logs） */
+  constructor({
+    serverName = 'deviceon',
+    callTimeoutMs = 120_000,
+    envOverride = null,
+    readOnly = true,
+    toolsets = READ_ONLY_TOOLSETS,
+    allowedTools = ALLOWED_TOOLS,
+  } = {}) {
     super();
     this.serverName = serverName;
     this.readOnly = readOnly;
+    this.toolsets = toolsets;
+    this.allowedTools = new Set(allowedTools);
     this.envOverride = envOverride;
     this.callTimeoutMs = callTimeoutMs;
     this.proc = null;
@@ -57,7 +68,7 @@ class McpClient extends EventEmitter {
     const srv = loadServerConfig(this.serverName);
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...srv.env, ...this.envOverride };
     if (this.readOnly) {
-      env.DEVICEON_TOOLSETS = READ_ONLY_TOOLSETS;
+      env.DEVICEON_TOOLSETS = this.toolsets;
       delete env.DEVICEON_ALLOW_REMOTE_COMMAND;
     }
     for (const k of Object.keys(env)) if (env[k] == null) delete env[k];
@@ -103,7 +114,7 @@ class McpClient extends EventEmitter {
 
   /** 呼叫工具並回傳解析後的 JSON（工具錯誤會 throw） */
   async call(name, args = {}) {
-    if (!ALLOWED_TOOLS.has(name)) throw new Error(`寵物不允許直接呼叫 ${name}`);
+    if (!this.allowedTools.has(name)) throw new Error(`寵物不允許直接呼叫 ${name}`);
     await this.start();
     const res = await this._request('tools/call', { name, arguments: args }, this.callTimeoutMs);
     const text = (res.content || []).find((c) => c.type === 'text')?.text ?? '';

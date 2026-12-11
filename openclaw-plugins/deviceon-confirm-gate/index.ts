@@ -75,13 +75,15 @@ function preview(result: unknown): string {
     const parts: string[] = [];
     for (const c of r.content) {
       if (c?.type === "text" && typeof c.text === "string") {
-        try { parts.push(JSON.stringify(JSON.parse(c.text), scrub, 2)); } catch { parts.push(c.text); }
+        const j = parseJsonLoose(c.text);
+        parts.push(j && typeof j === "object" ? JSON.stringify(j, scrub, 2) : maskTokens(c.text));
       } else if (c?.type === "image") parts.push("[圖片]");
       else parts.push(`[${c?.type ?? "內容"}]`);
     }
     text = parts.join("\n");
   } else if (typeof r === "string") {
-    try { text = JSON.stringify(JSON.parse(r), scrub, 2); } catch { text = r; }
+    const j = parseJsonLoose(r);
+    text = j && typeof j === "object" ? JSON.stringify(j, scrub, 2) : maskTokens(r);
   } else {
     text = JSON.stringify(r, scrub, 2) ?? String(r);
   }
@@ -92,17 +94,54 @@ const toolIs = (name: string, tool: string) => name === tool || name.endsWith(`_
 const isRequest = (name: string) => /(^|__)request_[a-z_]+$/.test(name);
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-/** MCP 結果可能是 structuredContent、已解析的物件，或 content[].text 裡的 JSON 字串 */
+const TOKEN_RE = /"confirm_token"\s*:\s*"([^"\\]+)"/;
+const TOKEN_RE_G = /"confirm_token"(\s*:\s*)"[^"\\]+"/g;
+/** 文字裡的 confirm_token 一律遮蔽（JSON 解析失敗、只能原樣保留時用） */
+const maskTokens = (s: string) => s.replace(TOKEN_RE_G, '"confirm_token"$1"***"');
+
+/** JSON；前後被包了其他文字（例如 Code Mode／外部內容標記）時，改試第一個 { 到最後一個 } */
+function parseJsonLoose(s: string): any {
+  try { return JSON.parse(s); } catch { /* 往下試 */ }
+  const a = s.indexOf("{");
+  const b = s.lastIndexOf("}");
+  if (a >= 0 && b > a) {
+    try { return JSON.parse(s.slice(a, b + 1)); } catch { /* not JSON */ }
+  }
+  return null;
+}
+
+/** 結果裡所有可能帶 JSON 的字串 */
+function resultTexts(result: any): string[] {
+  if (typeof result === "string") return [result];
+  const out: string[] = [];
+  for (const c of result?.content ?? []) if (c?.type === "text" && typeof c.text === "string") out.push(c.text);
+  if (!out.length) {
+    try { out.push(JSON.stringify(result)); } catch { /* ignore */ }
+  }
+  return out;
+}
+
+/**
+ * MCP 結果可能是 structuredContent、已解析的物件，或 content[].text 裡的 JSON 字串。
+ * 都解析不了時，最後用正規表示式撈出 confirm_token 與 action（摘要就看不到了，標記 partial）：
+ * 寧可跳出一張摘要不完整的卡片讓使用者決定，也不要讓合法的 request_* 因為格式差異被擋下。
+ */
 function parseResult(result: any): any {
   if (!result) return null;
-  if (typeof result === "string") {
-    try { return JSON.parse(result); } catch { return null; }
+  if (typeof result === "object") {
+    if (result.structuredContent) return result.structuredContent;
+    if (result.confirm_token) return result;
   }
-  if (result.structuredContent) return result.structuredContent;
-  if (result.confirm_token) return result;
-  for (const c of result.content ?? []) {
-    if (c?.type === "text" && typeof c.text === "string") {
-      try { return JSON.parse(c.text); } catch { /* not JSON */ }
+  const texts = resultTexts(result);
+  for (const t of texts) {
+    const r = parseJsonLoose(t);
+    if (r && typeof r === "object") return r;
+  }
+  for (const t of texts) {
+    const m = TOKEN_RE.exec(t);
+    if (m) {
+      const action = /"action"\s*:\s*"([^"\\]+)"/.exec(t)?.[1];
+      return { confirm_token: m[1], action, partial: true };
     }
   }
   return null;
@@ -139,8 +178,14 @@ export default definePluginEntry({
       if (DEBUG) api.logger.info(`[deviceon-gate] after ${event.toolName} result: ${describeShape(event.result)}`);
       const r = parseResult(event.result);
       if (!r?.confirm_token) {
-        if (r && !r.auto_confirmed) api.logger.warn(`[deviceon-gate] ${event.toolName} 回傳沒有 confirm_token`);
-        return; // YOLO（auto_confirmed）或錯誤時沒有 token
+        // YOLO（auto_confirmed）或工具錯誤時本來就沒有 token；其他情況記下結果格式（已遮蔽 token），之後才查得出原因
+        if (!event.error && !r?.auto_confirmed) {
+          api.logger.warn(`[deviceon-gate] ${event.toolName} 的結果裡找不到 confirm_token：${describeShape(event.result)}`);
+        }
+        return;
+      }
+      if (r.partial) {
+        api.logger.warn(`[deviceon-gate] ${event.toolName} 的結果無法完整解析，只取得 token：${describeShape(event.result)}`);
       }
       const now = Date.now();
       for (const [k, v] of pending) if (now - v.at > TTL_MS) pending.delete(k);
@@ -182,7 +227,7 @@ export default definePluginEntry({
       }
       const action = info.action;
       const body = [
-        `摘要：${JSON.stringify(info.summary)}`,
+        info.summary ? `摘要：${JSON.stringify(info.summary)}` : "摘要：（request_* 的結果無法完整解析，請看對話中小幫手的說明）",
         info.warnings.length ? `⚠ ${info.warnings.join("；")}` : "",
       ].filter(Boolean).join("\n");
       api.logger.info(`[deviceon-gate] confirm_action 需要核准：${action}`);

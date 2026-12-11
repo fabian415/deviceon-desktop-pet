@@ -14,6 +14,7 @@
       <span id="title" class="title">DeviceOn 小幫手</span>
       <span id="modeTag" class="mode"></span>
       <span class="head-spacer"></span>
+      <button id="skillsBtn" class="icon-btn head-btn" type="button" title="技能">🧩<span>技能</span></button>
       <button id="historyBtn" class="icon-btn head-btn" type="button" title="歷史紀錄">🕘<span>歷史</span></button>
       <button id="settingsBtn" class="icon-btn head-btn" type="button" title="設定">⚙<span>設定</span></button>
       <button id="closeChat" class="icon-btn" type="button" title="關閉">×</button>
@@ -24,6 +25,7 @@
       <input id="input" type="text" autocomplete="off" placeholder="例如：幫我看一下 DESKTOP-MT3CC6E 最近是不是怪怪的" />
       <button id="sendBtn" type="submit">送出</button>
     </form>
+    <div id="skillsView" class="view hidden"></div>
     <div id="historyView" class="view hidden"></div>
     <div id="settingsView" class="view hidden"></div>
   </section>
@@ -144,6 +146,7 @@
 
   <script src="markdown.js"></script>
   <script src="process.js"></script>
+  <script src="cve.js"></script>
   <script src="views.js"></script>
   <script src="renderer.js"></script>
 </body>

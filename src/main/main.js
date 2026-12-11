@@ -9,6 +9,8 @@ const { Monitor } = require('./monitor');
 const { issuePrompt } = require('./issue-prompt');
 const { Assistant, DEFAULT_SUGGESTIONS } = require('./assistant');
 const { ApprovalWatcher } = require('./openclaw/gateway');
+const { SkillManager, findingText } = require('./skills');
+const { OtaWatcher } = require('./deviceon/ota-watch');
 
 const IS_LINUX = process.platform === 'linux';
 // 視窗 = 對話框 + 右下角寵物／泡泡的空間（對應 styles.css 的 .panel right/bottom）
@@ -28,6 +30,8 @@ let fullH = 0; // 對話框打開時的視窗高度
 let chatOpen = false;
 let anchorBottom = null; // 打開對話框前寵物（視窗底）的位置；空間不夠被往下推時，關閉後回到這裡
 let history; // 任務歷史紀錄（userData/history.jsonl）
+let skills; // 技能列表與巡檢排程（skills.js）
+let otaWatch; // 修補精靈更新設備時的 OTA 進度追蹤（deviceon/ota-watch.js）
 
 // setShape（點擊區域）在 X11 / XWayland 下才確定有效。開發時由 scripts/dev.js 帶參數，打包後在這裡補上
 if (IS_LINUX) app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -145,6 +149,7 @@ function buildMenu() {
     { label: '打開小幫手', click: () => { win.show(); send('chat:open'); } },
     { label: '立即回報狀態', click: () => monitor.report() },
     { label: '清除所有提醒', click: () => clearAllAlerts() },
+    { label: '技能', click: () => { win.show(); send('view:open', 'skills'); } },
     { label: '歷史紀錄', click: () => { win.show(); send('view:open', 'history'); } },
     { label: '設定', click: () => { win.show(); send('view:open', 'settings'); } },
     { label: approverLabel(), enabled: false },
@@ -170,8 +175,11 @@ function reportText(r) {
   return r.issues.length ? `${base}，${online}，${r.issues.length} 個提醒待處理` : `${base}，${online}，沒有待處理的提醒`;
 }
 
-/** 交給 assistant，依 agent 的結論發泡泡和系統通知 */
-async function handleDeviceOnChat(text) {
+/**
+ * 交給 assistant，依 agent 的結論發泡泡和系統通知。
+ * opts.retry：失敗時「再處理一次」要帶入的指令（修補精靈用；預設是「幫我處理 <設備>」）
+ */
+async function handleDeviceOnChat(text, opts = {}) {
   let res;
   try {
     res = await assistant.handle(text, (step) => send('chat:step', step));
@@ -199,7 +207,7 @@ async function handleDeviceOnChat(text) {
     systemNotify('✅ 處理完成', toast);
   } else if (res.outcome === 'fail') {
     const toast = res.deviceName ? `${res.deviceName}：${head}` : head;
-    const retry = res.deviceName ? `幫我處理 ${res.deviceName}` : undefined;
+    const retry = typeof opts?.retry === 'string' ? opts.retry : res.deviceName ? `幫我處理 ${res.deviceName}` : undefined;
     send('pet:notify', { kind: 'fail', text: toast, time: Date.now(), retry });
     systemNotify('❌ 需要你看一下', toast);
   }
@@ -250,7 +258,7 @@ function setupIpc() {
     chips: DEFAULT_SUGGESTIONS,
     approver: approverStatus,
   }));
-  ipcMain.handle('chat:send', (_e, text) => handleDeviceOnChat(text));
+  ipcMain.handle('chat:send', (_e, text, opts) => handleDeviceOnChat(text, opts));
   ipcMain.handle('approval:resolve', async (_e, { id, decision }) => {
     try {
       return { ok: true, ...(await approvals.resolve(id, decision)) };
@@ -258,6 +266,22 @@ function setupIpc() {
       return { ok: false, error: err.message };
     }
   });
+
+  // 技能：列表、啟用／停用定時巡檢、立即執行
+  ipcMain.handle('skills:list', () => skills.list());
+  ipcMain.handle('skills:toggle', (_e, { name, on }) => {
+    try {
+      return { ok: true, monitor: skills.setEnabled(name, on) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+  ipcMain.handle('skills:run', (_e, name) => skills.runNow(name, { manual: true }).catch((err) => ({ ok: false, error: err.message })));
+  // 修補精靈更新完設備後的複掃：不算手動，不會額外跳提醒，只更新畫面
+  ipcMain.handle('skills:rescan', (_e, name) => skills.runNow(name).catch((err) => ({ ok: false, error: err.message })));
+  // OTA 進度：修補精靈按「更新這台」時開始追蹤，結果透過 'ota:progress' 推回畫面
+  ipcMain.handle('ota:watch', (_e, w) => otaWatch.watch(w));
+  ipcMain.handle('ota:unwatch', (_e, key) => otaWatch.unwatch(key));
 
   // 歷史紀錄
   ipcMain.handle('history:list', () => history.list());
@@ -335,6 +359,9 @@ app.whenReady().then(() => {
   provider = new DeviceOnProvider(config);
   assistant = new Assistant(provider, config);
   monitor = new Monitor(provider, config);
+  skills = new SkillManager(config, app.getPath('userData'));
+  otaWatch = new OtaWatcher();
+  otaWatch.on('progress', (p) => send('ota:progress', p));
 
   createWindow();
   setupIpc();
@@ -359,9 +386,26 @@ app.whenReady().then(() => {
     send('pet:notify', { kind: 'report', text: reportText(r), time: Date.now(), summary: r });
   });
 
+  // 技能巡檢發現風險：一次掃描只通知一則（skills.js 已限制定時掃描一個週期最多提醒一次）
+  skills.on('findings', (_name, findings) => {
+    const text =
+      findings.length === 1
+        ? findingText(findings[0])
+        : `巡檢發現 ${findings.length} 個有漏洞的應用程式：${findings.map((f) => f.title).join('、')}`;
+    send('pet:notify', { kind: 'cve', text, time: Date.now(), finding: findings[0], findings });
+    systemNotify('🛡 發現有漏洞的應用程式', text);
+  });
+  skills.on('scanned', (name, findings) => send('skills:scanned', { name, findings, time: Date.now() }));
+  skills.on('changed', (name, monitorInfo) => send('skills:changed', { name, monitor: monitorInfo }));
+  skills.on('error', (name, err) => {
+    const label = skills.monitorInfo(name)?.label || name;
+    send('pet:notify', { kind: 'fail', text: `${label}失敗：${err.message}`, time: Date.now() });
+  });
+
   win.webContents.once('did-finish-load', () => {
     monitor.start();
     setupApprovals();
+    skills.start();
   });
 });
 
@@ -373,5 +417,7 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
   approvals?.stop();
   monitor?.stop();
+  skills?.stop();
+  otaWatch?.stop();
   provider?.stop?.();
 });

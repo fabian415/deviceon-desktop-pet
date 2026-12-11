@@ -86,6 +86,8 @@ const ProcessView = (() => {
       this.body = el('div', 'proc-body');
       this.root.appendChild(this.body);
       this._renderSummary();
+      // 處理中每秒更新「正在：… 1:23」，長時間的步驟（等 OTA 完成、抓程序）才看得出還在動
+      this.ticker = setInterval(() => !this.finished && this._renderSummary(), 1000);
     }
 
     get size() {
@@ -133,6 +135,7 @@ const ProcessView = (() => {
     /** 這一輪結束：還在跑的標成「沒有回報結果」 */
     finish() {
       this.finished = true;
+      clearInterval(this.ticker);
       this.elapsedMs = Date.now() - this.t0;
       for (const s of this.steps.values()) {
         if (s.status === 'running' || s.status === 'waiting') {
@@ -222,7 +225,9 @@ const ProcessView = (() => {
       const now = all.filter((s) => s.status === 'running' || s.status === 'waiting').pop();
       if (!this.finished && now) {
         const def = CATS.find((c) => c.id === now.catId);
-        nodes.push(el('span', `proc-now${now.status === 'waiting' ? ' waiting' : ''}`, `正在：${def ? def.icon + ' ' : ''}${now.label}${now.status === 'waiting' ? '（等你確認）' : '…'}`));
+        const sec = now.startAt ? Math.floor((Date.now() - now.startAt) / 1000) : 0;
+        const dur = sec >= 3 ? ` ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : '';
+        nodes.push(el('span', `proc-now${now.status === 'waiting' ? ' waiting' : ''}`, `正在：${def ? def.icon + ' ' : ''}${now.label}${now.status === 'waiting' ? '（等你確認）' : '…'}${dur}`));
       }
       this.summary.replaceChildren(...nodes);
     }

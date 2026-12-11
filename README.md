@@ -40,7 +40,7 @@ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus npm start
 - **左鍵點寵物**：打開／關閉小幫手（不會自動帶入指令；要帶入處理指令請點提示泡泡或系統通知）
 - **拖曳寵物**：移動位置
 - **右鍵寵物／系統匣圖示**：選單（連線狀態、核准端狀態、開始新對話、立即回報狀態、清除所有提醒、歷史紀錄、設定、隱藏、結束小幫手）
-- **對話框右上角**：「🕘 歷史」看處理紀錄、「⚙ 設定」改設定；按「← 回到對話」或 Esc 回到對話
+- **對話框右上角**：「🧩 技能」看技能、啟用定時巡檢；「🕘 歷史」看處理紀錄；「⚙ 設定」改設定；按「← 回到對話」或 Esc 回到對話
 
 ## 安裝版（打包）
 
@@ -123,6 +123,36 @@ agent 呼叫 DeviceOn 工具的每一步，都會出現在回覆上方的「處�
 紅點 = 未處理的提醒 + 等待中的核准。每台設備、每個感測器最多一個提醒；告警恢復正常、規則被移除、設備重新上線時會自動消失。
 只要告警條件仍然成立，提醒就會一直存在；要手動清掉可以用右鍵選單「清除所有提醒」。
 
+## 技能與 CVE 巡檢
+
+「🧩 技能」頁列出 pet-deviceon 可以用的 OpenClaw 技能（`openclaw skills list --agent pet-deviceon --json`）。
+標示「🕐 定時偵測」的技能可以啟用定時巡檢，目前有 **`deviceon-cve-patrol`（應用程式 CVE 巡檢）**：
+
+```
+啟用 → 寵物每 60 分鐘直接呼叫唯讀的 scan_app_vulnerabilities（security toolset，不經過 LLM、不用 OpenClaw 排程）
+     → CVSS ≥ 7 或已被實際攻擊利用（CISA KEV）的 app → 泡泡＋系統通知＋紅點，對話框出現「修補精靈」卡片
+修補精靈（每一步都是交給 agent，依 SKILL.md 處理；動到 DeviceOn 前一樣跳出核准卡片）
+  ① 上架修補版本：request_publish_version（App Store 已有修補版就自動跳過）
+  ② 試裝（可略過）：request_trial_install，在一台測試機安裝、檢查、乾淨移除
+  ③ 一台一台詢問「要更新 <設備> 嗎？」→ 更新（request_ota_install → wait_for_ota_completion）／略過
+```
+
+- 每次巡檢都會通知，不去重（同一個風險每小時會再提醒一次）；同一個 app 的修補卡片只留一張，修補中不會被新的掃描打斷。
+- 啟用狀態與最後一次結果存在 `~/.config/openclaw-desktop-pet/skills.json`，重新啟動後會繼續排程。
+- 第一次掃描要向 NVD 查資料，沒有 `NVD_API_KEY` 時可能要幾分鐘；之後有 24 小時快取（實測約 12 秒）。
+- 只檢查 DeviceOn 裝的或追蹤的軟體，而且要在 MCP server 的 winget → CPE 對照表裡；其他 app 會列在「沒有檢查」。
+
+**安裝**（第一次，或改完 SKILL.md 後）：
+
+```bash
+bash openclaw-setup/install-skills.sh            # 複製到 ~/.openclaw/workspace-pet-deviceon/skills/
+openclaw config patch --file openclaw-setup/pet-deviceon.agent.json5   # 允許 skills_read
+# deviceon MCP 的 DEVICEON_TOOLSETS 要加上 ota_control,ota_publish,security（見 deviceon-mcp.example.json5）
+```
+
+pet-deviceon 原本整組禁止 `group:agents`，但 `skills_read` 就在這一組裡，而且 deny 優先於 alsoAllow，
+所以範本改成逐一禁止 group:agents 裡的其他工具、只留 `skills_read`。
+
 ## 架構
 
 ```
@@ -134,8 +164,9 @@ src/main/
   assistant.js         對話：快速查詢直接回答，其他交給 pet-deviceon
   history.js           任務歷史紀錄（userData/history.jsonl）
   autostart.js         開機（登入）自動啟動
+  skills.js            技能列表、定時巡檢（CVE：直接呼叫唯讀的 scan_app_vulnerabilities）
   deviceon/
-    mcp-client.js      寵物自己的唯讀 deviceon-mcp（只開 common,logs，沒有 confirm_action）
+    mcp-client.js      寵物自己的唯讀 deviceon-mcp（監控只開 common,logs；CVE 巡檢只開 security；都沒有 confirm_action）
     provider.js        DeviceOn 監控：設備清單、事件 → 提醒
     connection.js      DeviceOn 連線資訊：讀取／測試／寫入 openclaw.json、重啟 Gateway
   openclaw/
@@ -147,11 +178,13 @@ src/renderer/
   styles.css           樣式與表情動畫（idle / alert / working / happy / sad）
   renderer.js          UI 狀態機：對話、核准卡片、紅點、泡泡
   process.js           處理過程面板（分類、摺疊）
-  views.js             歷史紀錄、設定頁（含 DeviceOn 連線、重新啟動服務、結束小幫手）
+  cve.js               CVE 修補精靈卡片（上架 → 試裝 → 逐台詢問更新）
+  views.js             技能頁、歷史紀錄、設定頁（含 DeviceOn 連線、重新啟動服務、結束小幫手）
 openclaw-plugins/
   deviceon-confirm-gate/  OpenClaw plugin：confirm_action 核准關卡＋處理過程追蹤
   install.sh / install.ps1  安裝到 ~/.openclaw/plugins-local（只有自己能寫入的目錄；Ubuntu / Windows）
 openclaw-setup/           OpenClaw 設定範本：Gateway、DeviceOn MCP、pet-deviceon agent 與 AGENTS.md
+  skills/deviceon-cve-patrol/SKILL.md   CVE 巡檢與修補技能（install-skills.sh／.ps1 安裝）
 docs/
   deviceon-openclaw-sop.md  安裝、驗證、上線檢查 SOP
 build/
@@ -178,6 +211,8 @@ openclaw daemon restart
 | `ui.chatWidth` / `ui.chatHeight` | 對話框大小（px），自動限制在螢幕範圍內 | 720 / 920 |
 | `deviceon.maxDevices` | 監控的設備數上限 | 200 |
 | `deviceon.eventLookbackMin` | 每次查事件往回看幾分鐘 | 30 |
+| `skills.cveIntervalMin` | 應用程式 CVE 巡檢間隔（分鐘） | 60 |
+| `skills.cveMinCvss` | CVE 通知門檻（CVSS）；已被實際攻擊利用（KEV）的一律通知 | 7 |
 
 目前專案的 `config.json` 是 `pollIntervalSec: 60`、`reportIntervalSec: 1800`。
 
@@ -194,4 +229,5 @@ Gateway 位址與 token、DeviceOn 連線資訊都從 `~/.openclaw/openclaw.json
 - [x] DeviceOn 監控：告警／離線提醒、自動解除
 - [x] 處理過程面板：MCP 工具呼叫分類、摺疊顯示
 - [x] 任務歷史紀錄、設定頁、開機自動啟動、electron-builder 打包安裝檔（Linux deb／AppImage）
+- [x] 技能頁、應用程式 CVE 巡檢（每小時）與修補精靈（上架修補版本 → 試裝 → 逐台更新）
 - [ ] Windows 安裝檔實機驗證（設定已寫好，尚未在 Windows 上建置測試）

@@ -1,4 +1,4 @@
-// pet-deviceon agent 的身分與工具權限：只給 DeviceOn 工具，不給 exec／檔案／網路。
+// pet-deviceon agent 的身分與工具權限：只給 DeviceOn 工具與 skills_read（讀自己 workspace 的 SKILL.md），不給 exec／檔案／網路。
 // 用法：openclaw config patch --file openclaw-setup/pet-deviceon.agent.json5
 {
   agents: {
@@ -7,10 +7,13 @@
         identity: { name: "小幫手", emoji: "🦞" },
         tools: {
           profile: "minimal",
-          alsoAllow: ["deviceon__*"],
+          alsoAllow: ["deviceon__*", "skills_read"],
           deny: [
             "gateway", "group:runtime", "group:fs", "group:web", "group:messaging",
-            "group:automation", "group:nodes", "group:agents", "group:ui",
+            "group:automation", "group:nodes", "group:ui",
+            // group:agents 裡的工具逐一禁止，只留 skills_read（整組禁止會連 skills_read 一起擋掉，deny 優先於 alsoAllow）
+            "decision_evaluate", "agents_list", "get_goal", "create_goal", "update_goal", "progress_card",
+            "ask_user", "skill_workshop", "skill_library", "skills_search",
           ],
         },
       },

@@ -22,6 +22,11 @@ const DEFAULTS = {
     maxDevices: 200,
     eventLookbackMin: 30, // 每次查事件往回看幾分鐘（只會通知寵物啟動後的新事件）
   },
+  // 技能巡檢（「🧩 技能」頁啟用；寵物直接呼叫唯讀的 MCP 工具，見 skills.js）
+  skills: {
+    cveIntervalMin: 60, // 應用程式 CVE 巡檢間隔
+    cveMinCvss: 7, // CVSS 達到這個分數才通知；已被實際攻擊利用（CISA KEV）的一律通知
+  },
 };
 
 function readJson(file) {
@@ -61,6 +66,8 @@ const SETTINGS = [
   { key: 'openclaw.timeoutSec', label: '單次處理上限（秒）', type: 'int', min: 300, max: 3600 },
   { key: 'deviceon.eventLookbackMin', label: '每次查事件往回看（分鐘）', type: 'int', min: 5, max: 1440 },
   { key: 'deviceon.maxDevices', label: '監控的設備數上限', type: 'int', min: 1, max: 1000 },
+  { key: 'skills.cveIntervalMin', label: 'CVE 巡檢間隔（分鐘）', type: 'int', min: 5, max: 1440 },
+  { key: 'skills.cveMinCvss', label: 'CVE 通知門檻（CVSS，KEV 一律通知）', type: 'int', min: 0, max: 10 },
 ];
 
 const getPath = (obj, key) => key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);

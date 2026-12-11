@@ -1,4 +1,4 @@
-/* global pet, ProcessView, PetViews, PetMarkdown */
+/* global pet, ProcessView, PetViews, PetMarkdown, PetCve */
 (() => {
   const $ = (s) => document.querySelector(s);
   const chat = $('#chat');
@@ -118,7 +118,7 @@
   }
 
   /* ---------------- 通知泡泡 ---------------- */
-  const ICONS = { alert: '⚠️', confirm: '🖐️', success: '✅', fail: '❌', report: '📊', suggest: '💡' };
+  const ICONS = { alert: '⚠️', cve: '🛡️', confirm: '🖐️', success: '✅', fail: '❌', report: '📊', suggest: '💡' };
   const AUTO_HIDE = { report: 10000, success: 8000, fail: 20000, suggest: 60000 };
   const bubbleNav = bubble.querySelector('.bubble-nav');
 
@@ -130,7 +130,7 @@
     bubble.querySelector('.bubble-text').textContent = n.text;
     bubble.querySelector('.bubble-time').textContent = fmtTime(n.time || Date.now());
     let action = '';
-    if (n.kind === 'alert') action = '點我處理 →';
+    if (n.kind === 'alert' || n.kind === 'cve') action = '點我處理 →';
     else if (n.kind === 'confirm') action = '點我確認 →';
     else if (n.kind === 'fail' && n.retry) action = '點我再處理一次 →';
     else if (n.kind === 'suggest') action = '點我帶入 →';
@@ -143,8 +143,8 @@
     clearTimeout(bubbleTimer);
     bubble.classList.add('hidden');
     currentBubble = null;
-    // 還有未處理任務就繼續提醒
-    const next = latestAlert();
+    // 還有未處理的設備告警就繼續提醒；CVE 只在掃描通知時提醒一次，徽章和修補卡片會留著
+    const next = [...pendingAlerts.values()].filter((a) => a.kind !== 'cve').pop();
     if (next) setTimeout(() => !currentBubble && showBubble(next), 400);
   }
   bubble.addEventListener('click', (e) => {
@@ -161,6 +161,10 @@
     if (!n) return;
     if (n.kind === 'alert') {
       openChat(n.fill);
+      bubble.classList.add('hidden');
+      currentBubble = null;
+    } else if (n.kind === 'cve') {
+      openCve(n.finding.id);
       bubble.classList.add('hidden');
       currentBubble = null;
     } else if (n.kind === 'confirm') {
@@ -196,6 +200,11 @@
       input.focus();
       scrollToEnd();
     });
+  }
+  /** 打開對話框並捲到修補卡片 */
+  function openCve(id) {
+    PetViews.close();
+    showChat().then(() => PetCve.focus(id));
   }
   function closeChat() {
     chatWanted = false;
@@ -357,9 +366,10 @@
     submit(input.value);
   });
 
-  async function submit(text) {
+  /** 送出一句話；回傳 agent 的結果（忙碌中或空白回傳 null）。opts.retry：失敗泡泡「再處理一次」要帶入的指令 */
+  async function submit(text, opts) {
     text = String(text || '').trim();
-    if (!text || busy) return;
+    if (!text || busy) return null;
     input.value = '';
     input.classList.remove('prefilled');
     dismissSuggestBubble();
@@ -369,16 +379,18 @@
     const typing = addTyping();
     const proc = startProcess(typing);
     try {
-      const res = await pet.send(text);
+      const res = await pet.send(text, opts);
       typing.remove();
       proc.finish(res.trace);
       renderResponse(res);
       setSuggestions(res.suggestions, { announce: true });
+      return res;
     } catch (err) {
       typing.remove();
       proc.finish();
       addMsg('bot', `出錯了：${err.message || err}`);
       setSuggestions();
+      return { type: 'text', error: true, text: String(err.message || err) };
     } finally {
       setBusy(false);
       if (petEl.className.includes('mood-working')) setMood(baseMood());
@@ -624,6 +636,20 @@
         if (!petEl.className.includes('mood-working')) setMood('alert');
         break;
       }
+      case 'cve': {
+        // 技能巡檢發現有漏洞的 app：一次掃描一則通知；同一個 app 的修補卡片只留一張
+        const findings = n.findings || [n.finding];
+        for (const f of findings) {
+          pendingAlerts.delete(f.id); // 重新排到最後，數量不會越疊越多
+          pendingAlerts.set(f.id, { ...n, finding: f });
+          PetCve.show(f);
+        }
+        refreshBadge();
+        addMsg('sys', `🛡 ${fmtTime(n.time)} ${n.text}`, 'alert');
+        showBubble(n);
+        if (!petEl.className.includes('mood-working')) setMood('alert');
+        break;
+      }
       case 'report': {
         addMsg('sys', `📊 ${fmtTime(n.time)} ${n.text}`);
         // 不蓋掉正在提醒的任務或失敗訊息
@@ -660,14 +686,53 @@
     }
   });
 
+  // 更新設備時，DeviceOn 的 OTA 進度也顯示在「處理中」旁邊（agent 呼叫 wait_for_ota_completion 時會等好幾分鐘）
+  pet.onOtaProgress((p) => {
+    if (!typingEl?.isConnected) return;
+    let note = typingEl.querySelector('.typing-note');
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'typing-note';
+      typingEl.appendChild(note);
+    }
+    note.textContent = `DeviceOn：${p.text}`;
+  });
   pet.onOpenChat(() => openChat());
-  PetViews.init({ fill: (text) => prefill(text) });
+  function cveResolved(id) {
+    pendingAlerts.delete(id);
+    refreshBadge();
+    if (currentBubble?.finding?.id === id) hideBubble();
+    if (!petEl.className.includes('mood-working')) setMood(baseMood());
+  }
+  PetCve.init({
+    submit: (text, opts) => submit(text, opts),
+    isBusy: () => busy,
+    addCard: () => addMsg('bot', null, 'cve-card'),
+    resolved: cveResolved,
+    // 複掃確認漏洞都修好了：卡片已收掉，留一行紀錄
+    fixed: (f) => addMsg('sys', `✓ ${fmtTime(Date.now())} ${f.title} 的漏洞已修復（複掃確認），修補卡片已移除`),
+  });
+  // 每次巡檢的完整結果：已修好的 app 從提醒、徽章和修補卡片中拿掉
+  pet.onSkillScanned(({ findings }) => {
+    const ids = new Set(findings.map((f) => f.id));
+    for (const [id, a] of [...pendingAlerts]) if (a.kind === 'cve' && !ids.has(id)) cveResolved(id);
+    PetCve.reconcile(findings);
+  });
+  PetViews.init({
+    fill: (text) => prefill(text),
+    // 技能頁「開始修補」：回到對話，插入（或捲到）修補卡片
+    remediate: (finding) => {
+      PetCve.show(finding);
+      openCve(finding.id);
+    },
+  });
   pet.onOpenView((name) => {
     showChat();
     PetViews.open(name);
   });
   pet.onOpenLatest(() => {
     const latest = latestAlert();
+    if (latest?.kind === 'cve') return openCve(latest.finding.id);
     openChat(latest ? latest.fill : undefined);
   });
 

@@ -31,7 +31,7 @@ const HELP = [
 
 function classify(text) {
   const first = String(text).trim().split('\n')[0].replace(/[*#>\s]/g, '');
-  if (/^(已解決|已完成|已處理|已建立|已刪除|已設定|處理完成|完成)/.test(first)) return 'success';
+  if (/^(已解決|已完成|已處理|已建立|已刪除|已設定|已更新|已上架|處理完成|完成)/.test(first)) return 'success';
   if (/^(未解決|需要人工|失敗|處理失敗|無法)/.test(first)) return 'fail';
   if (/^(未執行|已停止|已取消)/.test(first)) return 'cancelled';
   return 'info';
